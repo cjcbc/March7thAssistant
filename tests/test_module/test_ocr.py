@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 from module.ocr.ocr import (
     OCR,
     OCR_MODE_CPU,
@@ -150,6 +153,42 @@ class TestOCRReplaceStrings:
         results = [{"txt": "hello", "score": 0.99}]
         replaced = ocr.replace_strings(results)
         assert replaced[0]["txt"] == "world"
+
+    def test_currency_wars_name_replacement_is_stable_with_a_shop_price(self):
+        ocr = self._create_ocr_with_mock_logger()
+        config = Path(__file__).resolve().parents[2] / "assets/config/ocr_replacements.json"
+        ocr.replacements = json.loads(config.read_text(encoding="utf-8"))
+        rows = [{"txt": name} for name in ("刻律德拉1", "刻律德1", "刻律德菈1", "刻律德拉", "刻律德菈")]
+        expected = ["刻律德菈1", "刻律德菈1", "刻律德菈1", "刻律德菈", "刻律德菈"]
+        assert [row["txt"] for row in ocr.replace_strings(rows)] == expected
+        assert [row["txt"] for row in ocr.replace_strings(rows)] == expected
+
+    def test_replacements_preserve_all_configured_instance_names(self):
+        ocr = self._create_ocr_with_mock_logger()
+        config = Path(__file__).resolve().parents[2] / "assets/config"
+        ocr.replacements = json.loads((config / "ocr_replacements.json").read_text(encoding="utf-8"))
+        instances = json.loads((config / "instance_names.json").read_text(encoding="utf-8"))
+        names = [name for group in instances.values() for name in group if name != "无"]
+        rows = [{"txt": name} for name in names]
+        assert [row["txt"] for row in ocr.replace_strings(rows)] == names
+
+    def test_calyx_name_corrections_restore_missing_quotes_once(self):
+        ocr = self._create_ocr_with_mock_logger()
+        config = Path(__file__).resolve().parents[2] / "assets/config/ocr_replacements.json"
+        ocr.replacements = json.loads(config.read_text(encoding="utf-8"))
+        for location, suffix in (("世界尽头", "酒馆"), ("葬忆彼岸", "时光归墟"), ("辉痕圣林", "神悟树庭")):
+            aliases = (location, f"{location}{suffix}", f"{location}」{suffix}", f"「{location}{suffix}")
+            rows = [{"txt": alias} for alias in aliases]
+            expected = [f"「{location}」{suffix}"] * len(rows)
+            assert [row["txt"] for row in ocr.replace_strings(rows)] == expected
+            assert [row["txt"] for row in ocr.replace_strings(rows)] == expected
+
+    def test_calyx_venue_restores_partial_trademark(self):
+        ocr = self._create_ocr_with_mock_logger()
+        config = Path(__file__).resolve().parents[2] / "assets/config/ocr_replacements.json"
+        ocr.replacements = json.loads(config.read_text(encoding="utf-8"))
+        rows = [{"txt": "苏乐达T热砂海选会场"}]
+        assert ocr.replace_strings(rows)[0]["txt"] == "苏乐达™热砂海选会场"
 
 
 class TestDisableOpenVINOTelemetry:

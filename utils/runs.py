@@ -24,7 +24,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import NamedTuple, Optional
 
-from utils.pause import CONTROL_FILE_ENV, STATE_FILE_SUFFIX, _atomic_write_json, _read_json, reset_files
+from utils.pause import CONTROL_FILE_ENV, STATE_FILE_SUFFIX, _atomic_write_json, _read_json, pause_ctl, reset_files
 
 # ---------- 退出码约定（--help、AGENTS.md 与 Agent Skill 同步说明）----------
 EXIT_OK = 0
@@ -276,12 +276,19 @@ def acquire_run_lock(info: dict, force: bool = False):
 def release_run_lock(run_id: str):
     """释放运行锁（只释放自己持有的）。"""
     path = _lock_path()
-    holder = _read_json(path)
-    if isinstance(holder, dict) and holder.get("run_id") == run_id:
+    # Windows 上并发读取可能短暂阻止删除。重试前重新确认持有者。
+    for attempt in range(1, _LOCK_ATTEMPTS + 1):
+        holder = _read_json(path)
+        if not isinstance(holder, dict) or holder.get("run_id") != run_id:
+            return
         try:
             os.remove(path)
+            return
+        except PermissionError:
+            if attempt < _LOCK_ATTEMPTS:
+                time.sleep(_LOCK_RETRY_DELAY)
         except OSError:
-            pass
+            return
 
 
 # ---------- 输出捕获 ----------
@@ -445,6 +452,12 @@ class RunSession:
         except Exception:
             pass
 
+    def update_record(self, **fields):
+        """登记本次运行的元数据，供其他进程立即读取。"""
+        if not self._finished:
+            self.record.update(fields)
+            self._save()
+
     def note(self, **fields):
         """登记收尾时要写入的字段（status / error / reason / screenshot），以 finish 时为准。"""
         self._pending.update({key: value for key, value in fields.items() if value is not None})
@@ -546,6 +559,7 @@ def idle_without_run_lock(on_wait=None, on_unavailable=None, poll_seconds: float
     finally:
         notified = False
         while True:
+            pause_ctl.check_stop()
             result = session.acquire_lock()
             if result.status == LOCK_UNAVAILABLE and on_unavailable is not None:
                 try:
@@ -560,7 +574,7 @@ def idle_without_run_lock(on_wait=None, on_unavailable=None, poll_seconds: float
                     on_wait(result.holder)
                 except Exception:
                     pass
-            time.sleep(poll_seconds)
+            time.sleep(min(1, poll_seconds) if pause_ctl.enabled else poll_seconds)
 
 
 def describe_run(info) -> str:
