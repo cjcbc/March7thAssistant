@@ -6,7 +6,8 @@ import psutil
 from contextlib import nullcontext
 
 
-from app.tools.account_manager import load_acc_and_pwd
+from module.accounts.runtime import AccountError, load_acc_and_pwd, mark_expired, prepare_launch, verify_ready
+from module.accounts.switching import renew as renew_login
 from utils.registry.gameaccount import gamereg_uid
 from .starrailcontroller import GameResolutionMismatch, StarRailController
 from .adb_check import wait_for_game as wait_for_adb_game
@@ -18,8 +19,8 @@ from tasks.power.power import Power
 from module.game import cloud_game, get_game_controller
 from module.game.adb_transport import AdbError
 from module.game.cloud import (
-    CloudGameDisconnectedError, CloudGameLoginTimeoutError, CloudGameProbeUnready, CloudGameQueueTimeoutError,
-    CloudGameZeroDurationError,
+    CloudGameDisconnectedError, CloudGameLoginTimeoutError, CloudGamePageNotReadyError, CloudGameProbeUnready,
+    CloudGameQueueTimeoutError, CloudGameZeroDurationError,
 )
 from module.logger import log
 from module.screen import screen
@@ -57,8 +58,18 @@ class GameStartupUnavailable(InputInterrupted, GameRecoveryError):
 def start(headless=None, *, optimize_graphics=True, screen_ready=None, preserve_cloud_session=False):
     task_power_request.acquire(log)
     log.hr("开始运行", 0)
-    start_game(headless=headless, optimize_graphics=optimize_graphics, screen_ready=screen_ready,
-               preserve_cloud_session=preserve_cloud_session)
+    if isinstance(getattr(cfg, "bound_account", None), str):
+        pause_ctl.checkpoint()
+        prepare_launch(cfg)
+    try:
+        start_game(headless=headless, optimize_graphics=optimize_graphics, screen_ready=screen_ready,
+                   preserve_cloud_session=preserve_cloud_session)
+    except GameStartupUnavailable as error:
+        layer = getattr(cfg, "_account_layer", None)
+        if layer is not None and getattr(layer, "login_prompt_seen", False) is True:
+            raise AccountError("account_login_expired", "登录过期，本次未能完成登录，请在客户端重新登录") from error
+        raise
+    verify_ready(cfg)
     log.hr("完成", 2)
 
 
@@ -268,6 +279,7 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
         else:
             return False
         login_attempts += 1
+        mark_expired(cfg)
         try:
             found_credentials = login_with_saved_credentials(login, before_credentials=mark_credentials_started)
         except (InputInterrupted, GameWindowLost, GameRecoveryError, ProfileAssetNotFoundError, TouchProfileInputError):
@@ -280,6 +292,10 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
             # 凭据输入前失败时复核原登录页，再决定是否重试。
             return True
         if not found_credentials:
+            from utils.runs import publish_progress
+            publish_progress(login_required="local")
+            if isinstance(getattr(cfg, "bound_account", None), str):
+                raise AccountError("account_login_expired", "账号登录过期，请重新登录或保存账号密码")
             raise GameStartupUnavailable("本地游戏账号登录过期，未找到保存的登录凭据，已保留游戏现场")
         login_error = None
         return True
@@ -414,7 +430,8 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
                 if not switched:
                     time.sleep(10)
 
-                if background:
+                # 直启前刚发现的已有进程也走有界的接管等待，超时保留游戏现场。
+                if switched or background:
                     _wait_for_local_window(starrail, remaining_startup_time())
                 elif not wait_until(switch_to_window, remaining_startup_time()):
                     pause_ctl.checkpoint()
@@ -594,6 +611,9 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
                     message += f"：{readiness_error}"
                 raise GameStartupUnavailable(message) from readiness_error
             break
+        except CloudGamePageNotReadyError as error:
+            cloud_game.preserve_running_browser()
+            raise GameStartupUnavailable(f"{error}，已保留当前浏览器") from error
         except CloudGameZeroDurationError:
             # 重入时长为 0 时保留附着的浏览器，播放器可能在读取余额后恢复。
             if preserve_cloud_session and cloud_disconnected:
@@ -601,7 +621,7 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
             else:
                 cloud_game.stop_game()
             raise
-        except (CloudGameLoginTimeoutError, TouchProfileInputError, ProfileAssetNotFoundError):
+        except (AccountError, CloudGameLoginTimeoutError, TouchProfileInputError, ProfileAssetNotFoundError):
             raise
         except (InputInterrupted, RunStopRequested):
             # 窗口持续最小化等需要用户处理的情况不能触发原有的“关闭游戏后重启”恢复路径；
@@ -682,41 +702,46 @@ def prepare_game_connection(backend, profile):
         screen.reload_profile()
 
 
+def play_finish_audio():
+    log.info("开始播放音频")
+    try:
+        from playsound3 import playsound
+        playsound("./assets/audio/pa.mp3")
+        log.info("播放音频完成")
+    except Exception as error:
+        log.warning(f"播放音频时发生错误：{error}")
+
+
 def stop(detect_loop=False, *, success=True):
     """执行完成后操作；success 控制非循环运行的退出码和成功等待提示。"""
     pause_ctl.check_stop()
+    renew_login(cfg)
     log.hr("停止运行", 0)
 
-    def play_audio():
-        log.info("开始播放音频")
-        try:
-            from playsound3 import playsound
-            playsound("./assets/audio/pa.mp3")
-            log.info("播放音频完成")
-        except Exception as e:
-            log.warning(f"播放音频时发生错误：{e}")
-
-    if detect_loop and cfg.after_finish == "Loop":
-        if cfg.play_audio:
-            play_audio()
+    from utils.runs import effective_after_finish
+    action = effective_after_finish(cfg.after_finish)
+    child = bool(os.getenv("M7A_ROTATION_PARENT"))
+    if detect_loop and action == "Loop":
+        if cfg.play_audio and not child:
+            play_finish_audio()
         after_finish_is_loop()
     else:
         if detect_loop:
             notify_after_finish_not_loop()
-        if cfg.play_audio:
-            play_audio()
+        if cfg.play_audio and not child:
+            play_finish_audio()
         # 在关闭游戏前优先退出 OCR 避免内存占用
         ocr.exit_ocr()
-        if cfg.after_finish in ["Exit", "Shutdown", "Sleep", "Hibernate", "Restart", "Logoff", "TurnOffDisplay", "RunScript"]:
-            if get_game_controller().shutdown(cfg.after_finish, on_stopped=_finish_game_run) is False:
-                raise RuntimeError(f"任务完成后的操作失败：{cfg.after_finish}")
+        if action in ["Exit", "Shutdown", "Sleep", "Hibernate", "Restart", "Logoff", "TurnOffDisplay", "RunScript"]:
+            if get_game_controller().shutdown(action, on_stopped=_finish_game_run) is False:
+                raise RuntimeError(f"任务完成后的操作失败：{action}")
         else:
             # 无完成后操作时也要在 CLI 等待回车前结束 ADB 会话。
             if get_control_backend(cfg) == "adb":
                 get_game_controller("adb").close()
             _finish_game_run()
         log.hr("完成", 2)
-        if success and cfg.after_finish not in ["Shutdown", "Sleep", "Hibernate", "Restart", "Logoff", "TurnOffDisplay", "RunScript"]:
+        if success and not child and action not in ["Shutdown", "Sleep", "Hibernate", "Restart", "Logoff", "TurnOffDisplay", "RunScript"]:
             pause_on_success()
         sys.exit(0 if success else 1)
 
@@ -734,7 +759,7 @@ def after_finish_is_loop(*, preserve_game=False):
 
     # 图形界面不支持循环模式，提前检查并退出
     if is_gui_started():
-        msg = "通过图形界面启动，程序不支持循环模式，请使用日志界面的定时运行功能"
+        msg = "图形界面启动的任务不支持循环模式。请到「运行」页配置「定时任务」。"
         log.error(msg)
         notif.flush_batch(extra_content=msg, level=NotificationLevel.ERROR)
         log.hr("完成", 2)
@@ -768,7 +793,8 @@ def after_finish_is_loop(*, preserve_game=False):
 def wait_after_cloud_zero_duration(error):
     """云游戏时长为 0 时，循环模式下发送通知并等待到下次定时运行，返回 True；
     非循环模式返回 False，由调用方按错误退出。"""
-    if cfg.after_finish != "Loop":
+    from utils.runs import effective_after_finish
+    if effective_after_finish(cfg.after_finish) != "Loop":
         return False
     msg = cfg.notify_template['ErrorOccurred'].format(error=error)
     log.error(msg)
@@ -919,10 +945,7 @@ def notify_after_finish_not_loop():
         notif.flush_batch()
         return
 
-    def get_wait_time(current_power):
-        # 距离体力到达300上限剩余秒数
-        wait_time_power_full = max(0, 300 - current_power) * 6 * 60
-        return wait_time_power_full
+    from module.overview.readings import seconds_until_full
 
     try:
         current_power = Power.get(use_supplement=False)
@@ -931,7 +954,7 @@ def notify_after_finish_not_loop():
         notif.flush_batch()
         return
 
-    wait_time = get_wait_time(current_power)
+    wait_time = seconds_until_full(current_power)
     future_time = Date.calculate_future_time(wait_time)
     final_content = cfg.notify_template['FullTime'].format(power=current_power, time=future_time)
     log.info(final_content)
