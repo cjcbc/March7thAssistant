@@ -1,8 +1,8 @@
 # AI 助手
 
-三月七小助手可以交给 AI 助手来操作。Claude Code、Codex、DeepSeek Harness 等能执行命令的 AI 助手，读完随程序发布的使用说明（Skill）后，就能帮你安装小助手、运行任务、修改设置、查看日志和排查问题。
+三月七小助手可以交给 AI 助手来操作。千问办公、WorkBuddy、豆包工作、DeepSeek Harness、Claude Code、Codex 等能在本地执行命令的 AI 助手，读完随程序发布的使用说明（Skill）后，就能帮你安装小助手、运行任务、修改设置、查看日志和排查问题。
 
-> AI 助手只是多了一种使用方式。不用 AI，图形界面同样可以完成所有操作。
+> AI 助手只是多了一种使用方式。不用 AI，图形界面同样可以完成所有操作。使用前请确认打开的是桌面客户端的**本地模式**，不要在网页版或云端沙箱里发送。
 
 ## 开始使用
 
@@ -26,9 +26,9 @@ AI 助手会从 GitHub 下载最新正式版，核对官方 SHA-256 后解压到
 
 ### 把 Skill 装进 AI 助手
 
-支持 Skill（技能）的 AI 助手，可以把安装目录下的 `assets\agent\skills\march7th-assistant` 文件夹复制到它的用户级技能目录（例如 `~/.claude/skills/` 或 `~/.agents/skills/`，以你所用 AI 助手的说明为准）。
+支持 Skill（技能）的 AI 助手，可以把安装目录下的 `assets\agent\skills\march7th-assistant` 文件夹复制到它会加载的用户级技能目录（支持 `~/.agents/skills/` 时优先放这里，其他如 `~/.qwenworkcn/skills/`、`~/.claude/skills/` 以你所用 AI 助手的说明为准）。
 
-之后直接说「帮我清体力」「看看昨天为什么失败了」就行，不用每次提供说明。
+之后直接说「帮我清体力」「看看昨天为什么失败了」就行，不用每次提供说明。如果所用 AI 助手默认会折叠部分已安装技能（例如豆包工作），发指令时带上「三月七小助手」更容易触发。
 
 复制之后不用再管它：小助手更新后再次启动时，会把技能目录里的这份副本自动更新到当前版本。它只更新已经装好的副本，不会给其他 AI 助手新增 Skill，删除后也不会恢复；如果你改过副本的内容，它会保持原样，想跟随更新时重新复制一次即可。
 
@@ -85,7 +85,10 @@ AI 助手使用的是安装目录里的 `m7a.exe`。它和 `March7th Assistant.e
 .\m7a.exe main --after-finish None --detach  # 启动完整运行后立即返回运行编号
 .\m7a.exe --follow latest                    # 跟随最近一次运行的输出直到结束
 .\m7a.exe --control current stop             # 暂停 / 继续 / 停止正在运行的任务（pause / resume / stop）
+.\m7a.exe --report                           # 把最近一次运行上报给开发者，返回诊断编号
 ```
+
+`--report` 后面可以写运行编号来指定上报哪一次，`--report-note "说明"` 附上补充说明，`--report-no-frames` 不附带截图。上报的内容和图形界面的「上报问题」相同，见 [功能与设置详解](/assets/docs/Reference.md#上报问题) 的「上报问题」。
 
 | 退出码 | 含义 |
 | --- | --- |
@@ -103,7 +106,9 @@ AI 助手使用的是安装目录里的 `m7a.exe`。它和 `March7th Assistant.e
 
 ### 指定账号与轮流
 
-查询 `--status` 的 `accounts`。`enabled` 是已保存的开关，`effective` 表示本次环境可按账号运行。`current` 是界面当前查看的 UID，`list` 按顺序列出 `uid`、`name` 和是否参与轮流的 `rotate`。Windows 主桌面的本地客户端启用多账号后，可以使用以下命令。
+`m7a.exe` 和图形界面一样支持多账号。前提是先在图形界面添加账号并打开「多账号轮流运行」（见 [功能与设置详解](/assets/docs/Reference.md#账号与多账号轮流) 的「账号与多账号轮流」），并且在 Windows 主桌面使用「本地客户端」运行方式。命令行和 AI 助手不能添加账号或打开开关。
+
+查询 `--status` 的 `accounts`。`enabled` 是已保存的开关，`effective` 表示本次环境可按账号运行，`switch_methods.cn` 是国服账号的切换方式（`game` 为游戏登录记录，`snapshot` 为登录快照）。`current` 是界面当前查看的 UID，`list` 按顺序列出 `uid`、`name`、是否参与轮流的 `rotate`、`server`、本账号使用的 `switch_method` 和 `issue`。`issue` 为 `null` 表示账号页没发现问题，快照内容和游戏里的登录记录要到实际切换时才核对；`no_hint`、`missing`、`stale`、`expired`、`path` 分别表示没填「登录记录中的账号」、没有登录快照、快照需要重新保存、登录已过期、游戏路径无效或与服务器不符。设置好之后，可以使用以下命令。
 
 ```powershell
 .\m7a.exe daily --account "开拓者 · 主号" --after-finish None
@@ -113,7 +118,7 @@ AI 助手使用的是安装目录里的 `m7a.exe`。它和 `March7th Assistant.e
 
 将尖括号中的编号换成启动时返回的编号。名称重复时用 UID；省略 `--account` 会沿用当前登录。轮流按参与顺序逐个启动子运行，`skip` 跳过当前账号，`stop` 停止整轮。在 `runs_dir` 里打开父编号的 JSON，读取 `rotation.accounts` 每项的 `status`、`reason` 和子 `run_id`。子记录的 `parent_run_id` 指回父记录，`steps`、`detail` 和同编号日志说明这个账号执行到哪一步。
 
-遇到 `account_login_expired`，请账号持有人重新登录并保存快照。`account_mismatch` 表示 UID 核对失败，`account_server_mismatch` 表示客户端选错服务器。`account_no_login`、`account_switch_failed` 分别表示缺少可用登录或切换失败。`account_unsupported` 或 `account_not_found` 要先核对运行方式、开关和账号标识。`account_timeout` 表示该账号超时。`child_crashed`、`child_error`、`child_failed`、`child_record_missing` 指向子运行，`rotation_parent_lost`、`rotation_finish_failed` 指向整轮。先看对应记录的 `error` 和日志，再决定是否重试。
+遇到 `account_login_expired` 时，使用游戏登录记录的，请账号持有人在游戏里重新登录，登出时选「退出并保留登录记录」；使用登录快照的，请持有人登录后重新保存快照。游戏登录记录还有四种原因：`account_no_login_record` 是没填「登录记录中的账号」，`account_record_missing` 是游戏登录框里没有这个账号的记录，`account_record_ambiguous` 是有几条记录都像填写的号码，`account_verification` 是游戏要求安全验证，需要本人完成。`account_mismatch` 表示 UID 核对失败，`account_server_mismatch` 表示客户端选错服务器。`account_no_login`、`stale_snapshot`、`account_switch_failed` 分别表示缺少可用登录、登录快照需要重新保存和切换失败。`account_unsupported` 或 `account_not_found` 要先核对运行方式、开关和账号标识，B 服和触屏模式要改用登录快照。`account_timeout` 表示该账号超时。`child_crashed`、`child_error`、`child_failed`、`child_record_missing` 指向子运行，`rotation_parent_lost`、`rotation_finish_failed` 指向整轮。先看对应记录的 `error` 和日志，再决定是否重试。
 
 AI 助手可只对本次命令设置环境变量 `M7A_RUN_TRIGGER=ai`，让运行记录标出 AI 来源。计划和启动任务会记录各自的触发方式。
 

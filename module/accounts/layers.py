@@ -6,6 +6,7 @@ import os
 import sys
 
 from module.connection_values import configured_backend
+from module.instance_limits import normalize_renamed_instance_value
 from module.settings_registry import SETTINGS, Scope
 from utils.registry.gameaccount import server_for_path
 from .files import read_yaml, write_yaml
@@ -14,8 +15,8 @@ SCOPES = {key: item.key_scope(key) for item in SETTINGS for key in item.keys}
 _EXTRA = {
     Scope.STATE: "weekly_relic_cleanup_timestamp already_used_codes",
     Scope.PLAN: (
-        "calyx_golden_preference fuel_ticket_batch_enable daily_himeko_try_enable daily_tasks "
-        "divergent_team_type currencywars_remembrance_trailblazer_name"
+        "calyx_golden_preference fuel_ticket_batch_enable daily_tasks "
+        "divergent_team_type currencywars_remembrance_trailblazer_name full_run_order"
     ),
     Scope.SECRET: "telemetry_secret",
     Scope.GLOBAL: (
@@ -27,7 +28,8 @@ _EXTRA = {
         "browser_debug_port browser_mirror_urls hotkey_toggle_autoplot_enable genshin_starRail_fps_unlocker_path "
         "scheduled_run_enable autoplot_phone_detect_enable window_x adb_service_jar autoplot_enable "
         "window_height auto_update browser_dump_cookies_enable log_retention_days autoplot_hero_chronicle_enable "
-        "window_width evernight_unlocked scheduled_on_conflict game_title_name fight_path game_process_name universe_path"
+        "window_width window_sidebar_width evernight_unlocked evernight_theme_button_used scheduled_on_conflict game_title_name fight_path "
+        "game_process_name universe_path unknowable_debug"
     ),
 }
 for scope, names in _EXTRA.items():
@@ -99,7 +101,7 @@ def set_enabled(store, config, enabled, *, logged_uid=None):
             or configured_backend(config) != "local"
             or os.getenv("MARCH7TH_DESKTOP_TWIN")
         ):
-            raise ValueError("多账号需要 Windows 本地客户端和至少一个账号")
+            raise ValueError("多账号需要在 Windows 主桌面使用「本地客户端」运行方式，并至少添加一个账号")
         uid = str(logged_uid) if str(logged_uid) in ids else (ids[0] if enabled else index["current"])
         if uid:
             path = store.path(uid, "state.yaml")
@@ -137,6 +139,10 @@ class AccountLayer:
         self.verify_identity = None
         self.login_prompt_seen = False
         self.select_client_at_launch = False
+        self.switch_method = "snapshot"
+        # 在游戏登录框里切换：None 不处理，"logout" 要登出换号，"keep" 只在出现登录框时选回本账号，"done" 已核对。
+        self.login_switch = None
+        self.previous_uid = None
         self.renewed = False
         self.values = {}
 
@@ -145,9 +151,10 @@ class AccountLayer:
         if self.row["plan"] == "independent":
             for key, value in self.plan.items():
                 if SCOPES.get(key) == Scope.PLAN:
-                    base = shared.get(key)
+                    base = normalize_renamed_instance_value(key, shared.get(key))
+                    own = normalize_renamed_instance_value(key, value)
                     values[key] = (
-                        {**base, **value} if isinstance(base, dict) and isinstance(value, dict) else value
+                        {**base, **own} if isinstance(base, dict) and isinstance(own, dict) else own
                     )
         if self.row["refresh_hour"] is not None:
             values["refresh_hour"] = self.row["refresh_hour"]
@@ -189,9 +196,10 @@ class AccountLayer:
 
             def update(data):
                 for key, value in plan.items():
-                    base = shared.get(key)
+                    base = normalize_renamed_instance_value(key, shared.get(key))
+                    value = normalize_renamed_instance_value(key, value)
                     if isinstance(value, dict) and isinstance(base, dict):
-                        effective = self.values.get(key, base)
+                        effective = normalize_renamed_instance_value(key, self.values.get(key, base))
                         saved = dict(data[key]) if isinstance(data.get(key), dict) else {}
                         for name in set(effective) | set(value):
                             if name in value and name in effective and effective[name] == value[name]:
@@ -218,8 +226,8 @@ class AccountLayer:
         progress = self.state.get("power_progress")
         if (
             isinstance(progress, dict)
-            and progress.get("base") == base
+            and normalize_renamed_instance_value("power_plan", progress.get("base")) == base
             and isinstance(progress.get("remaining"), list)
         ):
-            return copy.deepcopy(progress["remaining"])
+            return normalize_renamed_instance_value("power_plan", copy.deepcopy(progress["remaining"]))
         return copy.deepcopy(base)

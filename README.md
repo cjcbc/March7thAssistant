@@ -37,6 +37,7 @@
 - **周常**：历战余响、模拟宇宙、差分宇宙、货币战争、混沌回忆、虚构叙事、末日幻影
 - **云·星穹铁道**：支持后台运行、无窗口运行和 [Docker](https://m7a.top/docs/#/assets/docs/Docker) 运行
 - **安卓版**：直接安装在手机上，游戏在后台虚拟屏中运行，支持日常、每日实训和清体力，详见 [安卓版使用教程](https://m7a.top/docs/#/assets/docs/Android)
+- **多账号轮流**：Windows 本地客户端可以添加多个账号，按顺序轮流完成任务；国服官服直接在游戏登录框里换号，定时计划和 `m7a.exe --account` 也能按账号运行，详见 [功能与设置详解](https://m7a.top/docs/#/assets/docs/Reference?id=账号与多账号轮流)
 - **抽卡记录导出**：支持 [UIGF](https://uigf.org/zh/standards/uigf.html)/[SRGF](https://uigf.org/zh/standards/srgf.html) 标准
 - **工具箱**：自动对话、解锁帧率、兑换码、触屏模式
 - 每日实训等任务的完成情况支持**消息推送**
@@ -48,6 +49,8 @@
 ## 界面展示
 
 ![README](assets/screenshot/README.png)
+
+![安卓版](assets/screenshot/README_Android.png)
 
 ## 注意事项
 
@@ -62,7 +65,7 @@
 
 ## 使用 AI 助手操作
 
-DeepSeek Harness、Codex、Claude Code 等能执行命令的 AI 助手都可以直接操作三月七小助手：安装、运行任务、修改设置、查看日志和排查问题。
+千问办公、WorkBuddy、豆包工作、DeepSeek Harness、Claude Code、Codex 等能在本地执行命令的 AI 助手都可以直接操作三月七小助手：安装、运行任务、修改设置、查看日志和排查问题。
 
 - 已经安装：在「设置 → 关于 → 社区与工具 → AI 助手」点击「复制提示词」，粘贴给你的 AI 助手即可
 - 还没安装：对 AI 助手说「帮我安装三月七小助手，说明见 https://m7a.top/assets/agent/skills/march7th-assistant/SKILL.md 」

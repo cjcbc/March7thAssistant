@@ -9,6 +9,32 @@ import pytest
 from module.config.config import _get_env_override, _ENV_OVERRIDE_MAP, _CONFIG_KEY_TO_ENV
 
 
+@pytest.mark.parametrize("readonly", [False, True])
+def test_removed_training_option_is_discarded_without_resetting_other_settings(tmp_path, monkeypatch, readonly):
+    from pathlib import Path
+    from module.config import config as config_module
+    from module.config.config import Config
+
+    monkeypatch.setenv("MARCH7TH_CONFIG_READONLY", "1" if readonly else "0")
+    monkeypatch.setattr(Config, "_readonly", False)
+    monkeypatch.setattr(config_module, "_DIAG_FILE", str(tmp_path / "diag.log"))
+    root = Path(__file__).resolve().parents[2]
+    path = tmp_path / "config.yaml"
+    original = "daily_himeko_try_enable: true\ndaily_material_enable: false\ndaily_memory_one_enable: true\n"
+    path.write_text(original, encoding="utf-8")
+    config = Config.__new__(Config)
+    config.__init__(str(root / "assets/config/version.txt"),
+                    str(root / "assets/config/config.example.yaml"), str(path))
+
+    assert config.get_value("daily_himeko_try_enable") is None
+    assert config.daily_material_enable is False
+    assert config.daily_memory_one_enable is True
+    if readonly:
+        assert path.read_text(encoding="utf-8") == original
+    else:
+        assert "daily_himeko_try_enable" not in config.yaml.load(path)
+
+
 @pytest.mark.parametrize(("system", "settings", "detected", "expected", "reads_registry"), [
     ("win32", {}, {"hotkey_map": "space"}, "space", True),
     ("win32", {}, {}, "n", True),
@@ -38,6 +64,23 @@ def test_effective_game_hotkey_keeps_manual_config(
         reader.assert_called_once_with("StarRail.exe", ("hotkey_map",))
     else:
         reader.assert_not_called()
+
+
+def test_renamed_echo_preserves_existing_settings():
+    from module.config.config import Config
+
+    config = Config.__new__(Config)
+    old, new = "蛀星的旧靥", "蛀星的旧魇"
+    config.config = {
+        "instance_names": {"历战余响": old, "侵蚀隧洞": "密伶之径"},
+        "power_plan": [["历战余响", old, 2], ["侵蚀隧洞", "密伶之径", 1]],
+        "instance_teams": [{"instance_name": old, "team_number": 3}],
+    }
+    source = copy.deepcopy(config.config)
+    assert config.instance_names == {"历战余响": new, "侵蚀隧洞": "密伶之径"}
+    assert config.power_plan == [["历战余响", new, 2], ["侵蚀隧洞", "密伶之径", 1]]
+    assert config.instance_teams == [{"instance_name": new, "team_number": 3}]
+    assert config.config == source
 
 
 class TestGetEnvOverride:
@@ -635,7 +678,7 @@ class TestPowerLoopMigration:
         config.__init__(str(root / "assets/config/version.txt"),
                         str(root / "assets/config/config.example.yaml"), str(path))
         assert config.loop_mode == "scheduled"
-        assert config.scheduled_time == (scheduled_time or "4:00")
+        assert config.scheduled_time == (scheduled_time or "04:00")
         assert config.after_finish == "Loop"
         assert config.power_enable is False
         assert config.power_plan == []
